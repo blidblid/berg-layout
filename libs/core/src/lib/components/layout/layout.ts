@@ -327,7 +327,9 @@ export class BergLayoutElement extends WebComponent<BergLayoutInputs> {
     return div;
   }
 
-  connectedCallback(): void {
+  override connectedCallback(): void {
+    super.connectedCallback();
+
     this.classList.add(BERG_LAYOUT_CLASS);
     this.setInitialVariables();
 
@@ -345,6 +347,7 @@ export class BergLayoutElement extends WebComponent<BergLayoutInputs> {
     `;
 
     this.setAttribute('part', 'layout');
+    this.afterConnectedCallback();
   }
 
   static get observedAttributes(): string[] {
