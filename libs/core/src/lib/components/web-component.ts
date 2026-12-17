@@ -38,6 +38,10 @@ export class WebComponent<T extends object> extends HTMLElementRef {
     ...this.defaults,
   };
 
+  protected currentInputs: RequireAll<T> = {
+    ...this.defaults,
+  };
+
   changes = Object.keys(this.subjects).reduce(
     (acc, key) => Object.assign(acc, { [key]: this.subjects[key as keyof T] }),
     {} as WebComponentObservables<T>
@@ -57,14 +61,6 @@ export class WebComponent<T extends object> extends HTMLElementRef {
     private attributeNames: WebComponentInputByAttribute<T>
   ) {
     super();
-    this.subscribeToAttributeChanges();
-
-    for (const [key, value] of Object.entries(this.defaults)) {
-      this.attributeChangedSub.next({
-        name: key as keyof T,
-        value: value as T[keyof T],
-      });
-    }
   }
 
   attributeChangedCallback(name: string, oldValue: string, newValue: string) {
@@ -74,13 +70,32 @@ export class WebComponent<T extends object> extends HTMLElementRef {
 
     const attributeName = this.attributeNames[name];
 
+    const value =
+      newValue === ''
+        ? this.defaults[attributeName]
+        : this.parsers[attributeName](newValue);
+
+    this.currentInputs[attributeName] = value;
+
     this.attributeChangedSub.next({
       name: attributeName,
-      value:
-        newValue === ''
-          ? this.defaults[attributeName]
-          : this.parsers[attributeName](newValue),
+      value,
     });
+  }
+
+  connectedCallback(): void {
+    // The previous subject might have completed. Create a new one.
+    this.disconnectedSub = new Subject<void>();
+    this.subscribeToAttributeChanges();
+  }
+
+  afterConnectedCallback(): void {
+    for (const [name, value] of Object.entries(this.currentInputs)) {
+      this.attributeChangedSub.next({
+        name: name as keyof T,
+        value: value as T[keyof T],
+      });
+    }
   }
 
   disconnectedCallback(): void {

@@ -4,9 +4,16 @@ import {
   WebComponentAttributeByInput,
   WebComponentInputByAttribute,
 } from '../web-component-model';
-import { BergPanelInputs } from './panel-model';
+import { BergPanelInputs, BergPanelSlot } from './panel-model';
 
 export const BERG_PANEL_TAG_NAME = 'berg-panel-web-component';
+
+export const BERG_PANEL_SLOTS: BergPanelSlot[] = [
+  'top',
+  'right',
+  'bottom',
+  'left',
+];
 
 /** Default attributes of berg-panel. */
 export const BERG_PANEL_DEFAULT_INPUTS: RequireAll<BergPanelInputs> = {

@@ -412,6 +412,76 @@ export const runLayoutTests = (
     });
 
     describe('resizing', () => {
+      it('keeps the right resize toggle when a new panel receives its slot after connecting', async () => {
+        await render({});
+
+        harness.assertedTop.remove();
+
+        const right = harness.assertedRight;
+
+        const panel = document.createElement('berg-panel-web-component');
+        harness.getLayout().appendChild(panel);
+        panel.setAttribute('slot', 'top');
+
+        await harness.tickDuration();
+
+        expect(right.contains(harness.getLayout().resizeToggles.right)).toBe(
+          true
+        );
+
+        expect(panel.contains(harness.getLayout().resizeToggles.top)).toBe(
+          true
+        );
+      });
+
+      it('keeps other resize toggles when a slot changes repeatedly in one batch', async () => {
+        await render({});
+
+        const top = harness.assertedTop;
+        const right = harness.assertedRight;
+
+        top.setAttribute('slot', 'right');
+        top.setAttribute('slot', 'top');
+        await harness.tickDuration();
+
+        expect(right.contains(harness.getLayout().resizeToggles.right)).toBe(
+          true
+        );
+
+        expect(top.contains(harness.getLayout().resizeToggles.top)).toBe(true);
+      });
+
+      it('restores the resize toggle for a panel reconnected with a different slot', async () => {
+        await render({});
+
+        harness.assertedTop.remove();
+        const panel = harness.assertedRight;
+        panel.remove();
+
+        const replacement = document.createElement('berg-panel-web-component');
+        replacement.setAttribute('slot', 'right');
+        harness.getLayout().appendChild(replacement);
+
+        await harness.tickDuration();
+
+        panel.setAttribute('slot', 'top');
+        harness.getLayout().appendChild(panel);
+
+        await harness.tickDuration();
+
+        expect(
+          replacement.contains(harness.getLayout().resizeToggles.right)
+        ).toBe(true);
+
+        expect(harness.getResizeToggle('top')).toBe(
+          harness.getLayout().resizeToggles.top
+        );
+
+        expect(panel.contains(harness.getLayout().resizeToggles.right)).toBe(
+          false
+        );
+      });
+
       it('should resize top panel', async () => {
         await render({
           top: {

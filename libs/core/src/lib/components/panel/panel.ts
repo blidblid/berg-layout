@@ -40,6 +40,7 @@ import {
   BERG_PANEL_EXPAND_GESTURE_THRESHOLD,
   BERG_PANEL_GESTURE_ZONE_SIZE,
   BERG_PANEL_INPUT_BY_ATTRIBUTE,
+  BERG_PANEL_SLOTS,
   BERG_PANEL_TAG_NAME,
 } from './panel-config';
 import {
@@ -64,6 +65,7 @@ import {
   BergPanelGestureEvent,
   BergPanelInputs,
   BergPanelResizeEvent,
+  BergPanelSlot,
 } from './panel-model';
 import { validateSlot } from './panel-util-private';
 
@@ -71,7 +73,9 @@ export class BergPanelElement extends WebComponent<BergPanelInputs> {
   private backdropElement: HTMLElement;
   private layout = new BergLayoutElement();
 
-  private timeouts: ReturnType<typeof setTimeout>[] = [];
+  private timeouts = new Set<ReturnType<typeof setTimeout>>();
+  private animationFrames = new Set<number>();
+  private transitionIdleCallback?: number;
   private backdropRemovalTimeout?: ReturnType<typeof setTimeout>;
   private zIndexRemovalTimeout?: ReturnType<typeof setTimeout>;
 
@@ -404,7 +408,7 @@ export class BergPanelElement extends WebComponent<BergPanelInputs> {
             this.disableTransitions();
             this.style.setProperty('z-index', absoluteZIndex);
 
-            requestAnimationFrame(() => {
+            this.scheduleAnimationFrame(() => {
               this.enableTransitions();
               this.classList.add(BERG_PANEL_ABSOLUTE_CLASS);
             });
@@ -414,10 +418,11 @@ export class BergPanelElement extends WebComponent<BergPanelInputs> {
             if (this.style.zIndex === absoluteZIndex) {
               if (this.zIndexRemovalTimeout) {
                 clearTimeout(this.zIndexRemovalTimeout);
+                this.timeouts.delete(this.zIndexRemovalTimeout);
                 this.zIndexRemovalTimeout = undefined;
               }
 
-              this.zIndexRemovalTimeout = setTimeout(() => {
+              this.zIndexRemovalTimeout = this.scheduleTimeout(() => {
                 this.zIndexRemovalTimeout = undefined;
 
                 // Check that the panel is not absolute.
@@ -426,8 +431,6 @@ export class BergPanelElement extends WebComponent<BergPanelInputs> {
                   this.style.removeProperty('z-index');
                 }
               }, BERG_PANEL_BACKDROP_ANIMATION_DURATION);
-
-              this.timeouts.push(this.zIndexRemovalTimeout);
             }
           }
         },
@@ -461,6 +464,16 @@ export class BergPanelElement extends WebComponent<BergPanelInputs> {
           this.classList.remove(...Object.values(BERG_PANEL_CLASSES_BY_SLOT));
           this.classList.add(BERG_PANEL_CLASSES_BY_SLOT[this.values.slot]);
           this.setAttribute('part', this.values.slot);
+
+          if (this.backdropElement) {
+            this.backdropElement.classList.remove(
+              ...BERG_PANEL_SLOTS.map((slot) => this.getBackdropClassName(slot))
+            );
+
+            this.backdropElement.classList.add(
+              this.getBackdropClassName(this.values.slot)
+            );
+          }
 
           if (!this.isVertical) {
             this.classList.add(BERG_PANEL_VERTICAL_CLASS);
@@ -509,7 +522,7 @@ export class BergPanelElement extends WebComponent<BergPanelInputs> {
     if (this.values.animationDisabled) {
       backdrop.style.opacity = '1';
     } else {
-      requestAnimationFrame(() => (backdrop.style.opacity = '1'));
+      this.scheduleAnimationFrame(() => (backdrop.style.opacity = '1'));
     }
 
     this.backdropElement.style.pointerEvents = 'auto';
@@ -530,10 +543,11 @@ export class BergPanelElement extends WebComponent<BergPanelInputs> {
     } else {
       if (this.backdropRemovalTimeout) {
         clearTimeout(this.backdropRemovalTimeout);
+        this.timeouts.delete(this.backdropRemovalTimeout);
         this.backdropRemovalTimeout = undefined;
       }
 
-      this.backdropRemovalTimeout = setTimeout(() => {
+      this.backdropRemovalTimeout = this.scheduleTimeout(() => {
         this.backdropRemovalTimeout = undefined;
 
         if (
@@ -545,8 +559,6 @@ export class BergPanelElement extends WebComponent<BergPanelInputs> {
           this.layout.shadowRoot.removeChild(backdrop);
         }
       }, BERG_PANEL_BACKDROP_ANIMATION_DURATION);
-
-      this.timeouts.push(this.backdropRemovalTimeout);
     }
   }
 
@@ -581,21 +593,23 @@ export class BergPanelElement extends WebComponent<BergPanelInputs> {
       // non-standard property to disable tap highlights
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (style as any).webkitTapHighlightColor = 'rgba(0, 0, 0, 0)';
-
-      fromEvent<MouseEvent>(this.backdropElement, 'click')
-        .pipe(takeUntil(this.disconnectedSub))
-        .subscribe((event) => {
-          if (!this.values.absolute) {
-            return;
-          }
-
-          this.dispatchEvent(
-            new CustomEvent('backdropClicked', { detail: event })
-          );
-        });
     }
 
     return this.backdropElement;
+  }
+
+  private subscribeToBackdropClicks(): void {
+    fromEvent<MouseEvent>(this.getBackdropElement(), 'click')
+      .pipe(takeUntil(this.disconnectedSub))
+      .subscribe((event) => {
+        if (!this.values.absolute) {
+          return;
+        }
+
+        this.dispatchEvent(
+          new CustomEvent('backdropClicked', { detail: event })
+        );
+      });
   }
 
   private disableTransitions(): void {
@@ -607,21 +621,20 @@ export class BergPanelElement extends WebComponent<BergPanelInputs> {
   }
 
   private temporarilyDisableTransitions(): void {
-    requestAnimationFrame(() => {
+    this.scheduleAnimationFrame(() => {
       this.disableTransitions();
 
       if ('requestIdleCallback' in window) {
-        requestIdleCallback(() => {
+        this.transitionIdleCallback = requestIdleCallback(() => {
+          this.transitionIdleCallback = undefined;
           this.enableTransitions();
         });
       }
 
       // use a timeout as a fallback if the browser never idles
-      this.timeouts.push(
-        setTimeout(
-          () => this.enableTransitions(),
-          BERG_PANEL_ENABLE_ANIMATION_DELAY
-        )
+      this.scheduleTimeout(
+        () => this.enableTransitions(),
+        BERG_PANEL_ENABLE_ANIMATION_DELAY
       );
     });
   }
@@ -690,7 +703,14 @@ export class BergPanelElement extends WebComponent<BergPanelInputs> {
         }
       });
 
-    combineLatest([this.changes.slot.pipe(pairwise()), this.resizeDisabled$])
+    combineLatest([
+      this.changes.slot.pipe(
+        filter((slot) => slot === this.currentInputs.slot),
+        startWith(this.values.slot),
+        pairwise()
+      ),
+      this.resizeDisabled$,
+    ])
       .pipe(takeUntil(this.disconnectedSub))
       .subscribe(([[previousSlot, currentSlot], resizeDisabled]) => {
         const currentResizeToggle = this.layout.resizeToggles[currentSlot];
@@ -893,7 +913,36 @@ export class BergPanelElement extends WebComponent<BergPanelInputs> {
     this.layout.updateSize(this.values.slot, size);
   }
 
-  connectedCallback(): void {
+  private scheduleTimeout(
+    callback: () => void,
+    delay: number
+  ): ReturnType<typeof setTimeout> {
+    const timeout = setTimeout(() => {
+      this.timeouts.delete(timeout);
+      callback();
+    }, delay);
+
+    this.timeouts.add(timeout);
+
+    return timeout;
+  }
+
+  private scheduleAnimationFrame(callback: () => void): void {
+    const frame = requestAnimationFrame(() => {
+      this.animationFrames.delete(frame);
+      callback();
+    });
+
+    this.animationFrames.add(frame);
+  }
+
+  private getBackdropClassName(slot: BergPanelSlot): string {
+    return `${BERG_PANEL_CLASSES_BY_SLOT[slot]}-backdrop`;
+  }
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+
     this.layout = this.findLayoutElement();
     this.temporarilyDisableTransitions();
 
@@ -901,6 +950,7 @@ export class BergPanelElement extends WebComponent<BergPanelInputs> {
     this.subscribeToResizing();
     this.subscribeToCollapsed();
     this.subscribeToGestures();
+    this.subscribeToBackdropClicks();
 
     const shadowRoot = this.shadowRoot ?? this.attachShadow({ mode: 'open' });
     shadowRoot.innerHTML = `
@@ -918,14 +968,52 @@ export class BergPanelElement extends WebComponent<BergPanelInputs> {
           <slot></slot>
         </div>
       </div>`;
+
+    this.afterConnectedCallback();
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
+
+    this.canResize = () => true;
+
     this.layout.updateSize(this.values.slot, 0);
+    this.layout.updateAbsolute(this.values.slot, false);
+    this.layout.updateCollapsed(this.values.slot, false);
+    this.layout.updateAnimationDisabled(this.values.slot, false);
+
+    this.backdropElement?.remove();
+
+    const resizeToggle = this.layout.resizeToggles[this.values.slot];
+
+    if (this.contains(resizeToggle)) {
+      resizeToggle.remove();
+    }
+
+    this.classList.remove(
+      BERG_PANEL_PREVIEWING_CLASS,
+      BERG_PANEL_RESIZING_CLASS
+    );
+
+    this.enableTransitions();
 
     for (const timeout of this.timeouts) {
       clearTimeout(timeout);
+    }
+
+    this.timeouts.clear();
+    this.backdropRemovalTimeout = undefined;
+    this.zIndexRemovalTimeout = undefined;
+
+    for (const frame of this.animationFrames) {
+      cancelAnimationFrame(frame);
+    }
+
+    this.animationFrames.clear();
+
+    if (this.transitionIdleCallback !== undefined) {
+      cancelIdleCallback(this.transitionIdleCallback);
+      this.transitionIdleCallback = undefined;
     }
   }
 
